@@ -33,12 +33,10 @@ def _get_1d_window(window_shape, n_winlen, backend=None):
     return win_arr, weights
 
 
-@backend_like
 def _approx_le(a, b, *args, backend=None, **kwargs):
     return backend.xp.logical_or(backend.xp.isclose(a, b, *args, **kwargs), a <= b)
 
 
-@backend_like
 def _approx_ge(a, b, *args, backend=None, **kwargs):
     return backend.xp.logical_or(backend.xp.isclose(a, b, *args, **kwargs), a >= b)
 
