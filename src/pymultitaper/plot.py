@@ -1,6 +1,7 @@
-from typing import Optional
-import matplotlib.pyplot as plt
+import warnings
+from typing import Any, Optional
 
+import matplotlib.pyplot as plt
 import numpy as np
 from numpy.typing import NDArray
 
@@ -18,7 +19,7 @@ def plot_spectrogram(
     freqs: NDArray,
     psd: NDArray,
     ax: Optional[plt.Axes] = None,
-    **kwargs,
+    **kwargs: Any,
 ) -> tuple:
     """
     Plot the spectrogram.
@@ -37,8 +38,12 @@ def plot_spectrogram(
         ax (plt.Axes): The Axes object
 
     Examples:
-        >>> f,ax = plt.subplots(1,1)
-        >>> plot_spectrogram(times,freqs,psd,ax=ax,cmap="viridis")
+        >>> import numpy as np
+        >>> import matplotlib.pyplot as plt
+        >>> from pymultitaper import spectrogram
+        >>> freqs, times, psd = spectrogram(np.arange(32), 8, 1)
+        >>> fig, ax = plot_spectrogram(times, freqs, psd, cmap="viridis")
+        >>> plt.close(fig)
     """
     if ax is None:
         fig, ax = plt.subplots()
@@ -58,11 +63,14 @@ def plot_spectrum(
     psd: NDArray,
     time: float,
     ax: Optional[plt.Axes] = None,
-    **kwargs,
+    **kwargs: Any,
 ) -> tuple:
     """
 
-    Plot the spectrum at a specific time point.
+    Plot the spectrum at the closest frame and show its actual timestamp.
+
+    Requests outside the frame centers issue a warning and use the nearest
+    endpoint.
 
     Args:
         times (n_frames,): Time points of each frame
@@ -77,17 +85,29 @@ def plot_spectrum(
         ax (plt.Axes): The Axes object
 
     Examples:
-        >>> f,ax = plt.subplots(1,1)
-        >>> plot_spectrum(times,freqs,psd,time=0.7,ax=ax)
+        >>> import numpy as np
+        >>> import matplotlib.pyplot as plt
+        >>> from pymultitaper import spectrogram
+        >>> freqs, times, psd = spectrogram(np.arange(32), 8, 1)
+        >>> fig, ax = plot_spectrum(times, freqs, psd, time=0.7)
+        >>> plt.close(fig)
     """
+    times = np.asarray(_as_np(times))
+    if not times.size or not np.isfinite(time):
+        raise ValueError("time must be finite and times must be nonempty")
+    idx = np.argmin(np.abs(times - time))
+    if time < times.min() or time > times.max():
+        warnings.warn(
+            f"Requested time {time}s is outside the frame centers. "
+            f"Showing the nearest frame at {times[idx]}s.",
+            stacklevel=2,
+        )
     if ax is None:
         fig, ax = plt.subplots()
     else:
         fig = ax.figure
-    times, freqs, psd = map(_as_np, [times, freqs, psd])
-    idx = np.argmin(np.abs(times - time))
-    ax.plot(freqs, psd[:, idx], **kwargs)
+    ax.plot(_as_np(freqs), _as_np(psd[:, idx]), **kwargs)
     ax.set_xlabel("Frequency (Hz)")
     ax.set_ylabel("PSD")
-    ax.set_title(f"Spectrum at time {time}s")
+    ax.set_title(f"Spectrum at time {times[idx]}s")
     return fig, ax
