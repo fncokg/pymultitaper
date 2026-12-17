@@ -33,6 +33,16 @@ def _get_1d_window(window_shape, n_winlen, backend=None):
     return win_arr, weights
 
 
+@backend_like
+def _approx_le(a, b, *args, backend=None, **kwargs):
+    return backend.xp.logical_or(backend.xp.isclose(a, b, *args, **kwargs), a <= b)
+
+
+@backend_like
+def _approx_ge(a, b, *args, backend=None, **kwargs):
+    return backend.xp.logical_or(backend.xp.isclose(a, b, *args, **kwargs), a >= b)
+
+
 def _spectrogram(
     data: NDArray,
     fs: float,
@@ -117,7 +127,12 @@ def _spectrogram(
 
     # Step 5: Calculate frequencies and time points
     raw_freqs = backend.fft.rfftfreq(nfft, 1 / fs)
-    freqs_idx = backend.xp.where((raw_freqs >= fmin) & (raw_freqs <= fmax))[0]
+    # In case of numerical precision issues, such as: 500.00000006 > 500, we use approximate comparison instead of exact comparison
+    # In fact we just want: (raw_freqs >= fmin) & (raw_freqs <= fmax)
+    freqs_idx = backend.xp.where(
+        _approx_ge(raw_freqs, fmin, backend=backend)
+        & _approx_le(raw_freqs, fmax, backend=backend)
+    )[0]
     freqs = raw_freqs[freqs_idx]
     if boundary_pad:
         times = backend.xp.arange(0, n_frames) * time_step
@@ -134,9 +149,9 @@ def _spectrogram(
     psd_data = fft_data.real**2 + fft_data.imag**2
     psd_data = backend.xp.dot(psd_data, scale)
     psd_data *= 2
-    if fmin == 0:
+    if backend.xp.isclose(fmin, 0):
         psd_data[..., 0] /= 2
-    if fmax == fs / 2 and nfft % 2 == 0:
+    if backend.xp.isclose(fmax, fs / 2) and nfft % 2 == 0:
         # if nfft is even, the Nyquist frequency is exactly at the middle of the spectrum and has no duplicate
         psd_data[..., -1] /= 2
     if db_scale:
