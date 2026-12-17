@@ -89,6 +89,20 @@ def _spectrogram(
         )
     n_winlen = win.shape[0]
     n_tstep = int(time_step * fs)
+
+    if n_tstep < 1:
+        raise ValueError(
+            f"time_step is too small for the given sampling frequency fs={fs}. The time step must be at least 1/fs seconds."
+        )
+    if n_winlen < 1:
+        raise ValueError(
+            f"window_length is too small for the given sampling frequency fs={fs}. The window length must be at least 1/fs seconds."
+        )
+    if nfft is not None and nfft < n_winlen:
+        raise ValueError(
+            f"nfft must be larger than or equal to the window length. Got nfft={nfft}, window_length={n_winlen/fs} seconds."
+        )
+
     real_time_step = float(n_tstep) / fs
     if freq_range is None:
         freq_range = [0, fs / 2]
