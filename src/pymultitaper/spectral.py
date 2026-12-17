@@ -96,11 +96,16 @@ def _spectrogram(
     fmin, fmax = freq_range
 
     if boundary_pad:
-        n_pad = int(n_winlen / 2) + 1
+        # We assume the center of a frame in case of even window length is at the right of the center of the window.
+        # For left padding: we fill $W/2$ zeros in case of even window length, and $(W-1)/2$ zeros in case of odd window length, thus `int(n_winlen/2)` zeros in both cases.
+        # For right padding: we fill $(W-1)/2$ zeros in case of even window length (so that the last real data point is at the center (right) of the last frame), and $W/2$ zeros in case of odd window length, thus `int((n_winlen-1)/2)` zeros in both cases.
+        # When n_tstep is larger than 1, there maybe some zeros at the end of the data that are not included in any frame, but this is fine. We only need to ensure that the first and last real data points are included in at least one frame.
+        n_pad_left = int(n_winlen / 2)
+        n_pad_right = int((n_winlen - 1) / 2)
         # pad only the last dimension
         # the following is equivalent to `np.pad(data,pad_width={-1: (n_pad, n_pad)},...)`, but this feature (`pad_width` as a dict) is not supported in cupy
         pad_width = [(0, 0)] * data.ndim
-        pad_width[-1] = (n_pad, n_pad)
+        pad_width[-1] = (n_pad_left, n_pad_right)
         data = backend.xp.pad(
             data, pad_width=pad_width, mode="constant", constant_values=0
         )
