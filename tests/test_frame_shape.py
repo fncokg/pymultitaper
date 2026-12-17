@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
+from conftest import to_np
 
-from pymultitaper import spectrogram, multitaper_spectrogram
-from conftest import to_np, TEST_PARAMS
+from pymultitaper import multitaper_spectrogram, spectrogram
 
 
 def nts_nwl_gen(count):
@@ -20,12 +20,11 @@ def nts_nwl_gen(count):
 def test_check_nframe(sig, nts, nwl):
     """Test that frame times match expected values for various time steps."""
 
-    data, fs, xp = sig
-    duration_sec = data.shape[0] / fs
+    data, fs, _ = sig
 
     ts = nts / fs
     wl = nwl / fs
-    desired_times = np.arange(0, duration_sec, ts)
+    desired_times = np.arange(0, data.shape[0], nts) / fs
     _, times, _ = spectrogram(
         data,
         fs=fs,

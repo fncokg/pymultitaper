@@ -1,4 +1,7 @@
+from pathlib import Path
+
 import numpy as np
+
 from pymultitaper import multitaper_spectrogram
 
 
@@ -10,21 +13,22 @@ def test_compare_matlab():
     window_length = time_step
     NW = 4
 
-    kwargs = dict(
-        fs=fs,
-        time_step=time_step,
-        window_length=window_length,
-        NW=NW,
-        db_scale=False,
-        boundary_pad=False,
-        detrend="off",
-    )
+    kwargs = {
+        "fs": fs,
+        "time_step": time_step,
+        "window_length": window_length,
+        "NW": NW,
+        "db_scale": False,
+        "boundary_pad": False,
+        "detrend": "off",
+    }
 
     n_samples = fs * duration_sec
     nframes = n_samples // int(window_length * fs)
 
-    matlab_in = np.fromfile("tests/data/matlab_in.bin", dtype=np.float64)
-    matlab_out = np.fromfile("tests/data/matlab_out.bin", dtype=np.float64).reshape(
+    data_dir = Path(__file__).parent / "data"
+    matlab_in = np.fromfile(data_dir / "matlab_in.bin", dtype=np.float64)
+    matlab_out = np.fromfile(data_dir / "matlab_out.bin", dtype=np.float64).reshape(
         -1, nframes, order="F"
     )
     half_idx = matlab_out.shape[0] // 2

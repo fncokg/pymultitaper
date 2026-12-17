@@ -1,16 +1,16 @@
 import numpy as np
 import pytest
+from conftest import to_np, ts_wl_gen
 from scipy import signal
 
 from pymultitaper import spectrogram
-from conftest import to_np, ts_wl_gen
 
 
 @pytest.mark.parametrize("detrend", ["off", "constant", "linear"])
 @pytest.mark.parametrize("time_step, window_length", ts_wl_gen())
 def test_compare_scipy(detrend, time_step, window_length, sig):
     """Compare pymultitaper spectrogram with scipy.signal.spectrogram."""
-    data, fs, xp = sig
+    data, fs, _ = sig
 
     st_freqs, st_times, st_spec = spectrogram(
         data,
@@ -23,8 +23,8 @@ def test_compare_scipy(detrend, time_step, window_length, sig):
     )
 
     # compute scipy reference with numpy arrays
-    n_ts = int(time_step * fs)
-    n_wl = int(window_length * fs)
+    n_ts = round(time_step * fs)
+    n_wl = round(window_length * fs)
     np_data = to_np(data)
     sc_freqs, sc_times, sc_spec = signal.spectrogram(
         np_data,

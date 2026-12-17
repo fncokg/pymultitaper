@@ -1,16 +1,20 @@
-import importlib
+import os
+
 import pytest
 
 
 def _get_backends():
-    backends = ["numpy"]
     try:
         import cupy as cp
 
-        backends.append("cupy")
-    except Exception:
-        pass
-    return backends
+        if cp.is_available():
+            return ["numpy", "cupy"]
+        reason = "CuPy found no usable CUDA device"
+    except (ImportError, OSError, RuntimeError) as exc:
+        reason = f"CuPy unavailable: {exc}"
+    if os.environ.get("PYMULTITAPER_REQUIRE_CUPY") == "1":
+        raise pytest.UsageError(reason)
+    return ["numpy", pytest.param("cupy", marks=pytest.mark.skip(reason=reason))]
 
 
 @pytest.fixture(params=_get_backends(), ids=lambda v: v)
@@ -70,9 +74,10 @@ def sig(xp, sample_rate):
 @pytest.fixture
 def sig_list(xp, sample_rate):
     rng = xp.random.default_rng(42)
-    durations = rng.integers(10, 30, size=TEST_PARAMS["default_signal_count"]) / 10
+    count = TEST_PARAMS["default_signal_count"]
+    lengths = rng.integers(sample_rate, 3 * sample_rate, size=count).tolist()
     return (
-        [white_noise_signal_gen(xp, sample_rate, duration) for duration in durations],
+        [rng.standard_normal(size=n) for n in lengths],
         sample_rate,
         xp,
     )
