@@ -8,8 +8,18 @@ version = "2.1.0"
 authors = [{ name = "Chao Kong", email = "kongchao1998@gmail.com" }]
 description = "Fast easy-to-use multitaper spectrogram and spectrum calculation with Python on both CPU and GPU"
 readme = "README.md"
-requires-python = ">=3.6"
-dependencies = ["numpy", "scipy", "matplotlib"]
+requires-python = ">=3.8"
+dependencies = ["numpy>=1.21.6", "scipy>=1.8.1", "matplotlib>=3.5.3"]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff.lint.pyupgrade]
+# Keep annotations introspectable with typing.get_type_hints on Python 3.8.
+keep-runtime-typing = true
 
 [project.urls]
 Documentation = "https://fncokg.github.io/pymultitaper/"
