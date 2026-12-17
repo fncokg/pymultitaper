@@ -91,6 +91,7 @@ def _spectrogram(
         )
     n_winlen = win.shape[0]
     n_tstep = int(time_step * fs)
+    real_time_step = float(n_tstep) / fs
     if freq_range is None:
         freq_range = [0, fs / 2]
     fmin, fmax = freq_range
@@ -140,9 +141,9 @@ def _spectrogram(
     )[0]
     freqs = raw_freqs[freqs_idx]
     if boundary_pad:
-        times = backend.xp.arange(0, n_frames) * time_step
+        times = backend.xp.arange(0, n_frames) * real_time_step
     else:
-        times = backend.xp.arange(0, n_frames) * time_step + n_winlen / 2 / fs
+        times = backend.xp.arange(0, n_frames) * real_time_step + n_winlen / 2 / fs
 
     # Note: we filter out the frequencies with frequency range, therefore implicitly filter out the negative frequencies
     fft_data = fft_data[..., freqs_idx, :]
