@@ -70,7 +70,9 @@ def _batched(func):
                     spec_list.append(spec[i, :, :nframes])
                     time_list.append(times[:nframes])
             elif mode == "chunk_batched":
-                chunk_size = chunk_size or n_signals // 10
+                chunk_size = (
+                    max(1, n_signals // 10) if chunk_size is None else chunk_size
+                )
                 sort_ids = np.argsort([signal.shape[0] for signal in signal_list])
                 spec_list = [None] * n_signals
                 time_list = [None] * n_signals
