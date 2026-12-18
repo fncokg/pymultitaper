@@ -73,7 +73,7 @@ def _batched(func):
                 for i, length in enumerate(lens):
                     nframes = get_nframes(length)
                     spec_list.append(spec[i, :, :nframes])
-                    time_list.append(times[:nframes])
+                    time_list.append(times[:nframes].copy())
             elif mode == "chunk_batched":
                 chunk_size = (
                     max(1, n_signals // 10) if chunk_size is None else chunk_size
@@ -92,7 +92,7 @@ def _batched(func):
                     for i, length in enumerate(lens):
                         nframes = get_nframes(length)
                         spec_list[ids[i]] = spec[i, :, :nframes]
-                        time_list[ids[i]] = times[:nframes]
+                        time_list[ids[i]] = times[:nframes].copy()
         elif mode == "loop":
             freqs = None
             spec_list = []
