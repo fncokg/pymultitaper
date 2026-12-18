@@ -41,6 +41,11 @@ def _approx_ge(a, b, *args, backend=None, **kwargs):
     return backend.xp.logical_or(backend.xp.isclose(a, b, *args, **kwargs), a >= b)
 
 
+def _sample_count(seconds: float, fs: float) -> int:
+    # Safer `int(seconds * fs)` to avoid numerical precision issues, such as: (15 / 44100) * 44100 = 14.999999999999998, which will be truncated to 14 instead of 15.
+    return int(np.nextafter(seconds * fs, np.inf))
+
+
 def _spectrogram(
     data: NDArray,
     fs: float,
@@ -88,7 +93,7 @@ def _spectrogram(
             "The backend of win and weights must be the same as that of data"
         )
     n_winlen = win.shape[0]
-    n_tstep = int(time_step * fs)
+    n_tstep = _sample_count(time_step, fs)
 
     if n_tstep < 1:
         raise ValueError(
@@ -238,7 +243,7 @@ def multitaper_spectrogram(
         # We DONOT need a cupy float here
         n_tapers = np.floor(2 * NW - 1).astype(int)
     window_length = time_step if window_length is None else window_length
-    n_winlen = int(window_length * fs)
+    n_winlen = _sample_count(window_length, fs)
     tapers, weights = _get_dpss_windows(n_winlen, NW, n_tapers, weight_type, like=data)
     return _spectrogram(
         data=data,
@@ -302,7 +307,7 @@ def spectrogram(
         >>> freqs,times,psd = spectrogram(data,fs,time_step=0.001,window_length=0.005)
     """
     window_length = time_step if window_length is None else window_length
-    n_winlen = int(window_length * fs)
+    n_winlen = _sample_count(window_length, fs)
     win, weights = _get_1d_window(window_shape, n_winlen, like=data)
     return _spectrogram(
         data=data,

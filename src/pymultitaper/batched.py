@@ -2,7 +2,7 @@ from typing import Literal, Optional
 from functools import wraps
 import numpy as np
 from .backend import ArrayBackend
-from .spectral import spectrogram, multitaper_spectrogram
+from .spectral import spectrogram, multitaper_spectrogram, _sample_count
 
 
 def _batched_call(signal_list, lens, backend, func, kwargs):
@@ -52,8 +52,8 @@ def _batched(func):
         if mode == "auto":
             mode = "chunk_batched" if backend.backend == "cupy" else "loop"
         if mode in ["batched", "chunk_batched"]:
-            nts = int(time_step * fs)
-            nwl = int(window_length * fs) if window_length is not None else nts
+            nts = _sample_count(time_step, fs)
+            nwl = _sample_count(window_length, fs) if window_length is not None else nts
             lengths_offset = nwl - 1 if boundary_pad else 0
             get_nframes = (
                 lambda length: (length + lengths_offset - nwl + 1 + nts - 1) // nts
