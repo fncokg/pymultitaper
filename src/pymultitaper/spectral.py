@@ -2,26 +2,25 @@ from typing import Literal, Tuple, Optional, Union
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.signal.windows import dpss
 
 from .backend import ArrayBackend, backend_like
 
 
 @backend_like
 def _get_dpss_windows(n_winlen, NW, n_tapers, weight_type="unity", backend=None):
-    tapers, eigns = backend.signal.windows.dpss(
-        n_winlen, NW, n_tapers, return_ratios=True
-    )
+    # Generate DPSS on the CPU and transfer only the arrays needed by the backend.
+    tapers, eigs = dpss(n_winlen, NW, n_tapers, return_ratios=True)
     if weight_type == "unity":
         weights = backend.xp.ones(n_tapers) / n_tapers
     elif weight_type == "eig":
-        weights = eigns / n_tapers
+        weights = backend.xp.asarray(eigs) / n_tapers
     else:
         raise ValueError(
             f"weight_type must be one of ['unity','eig'], got {weight_type}"
         )
     # (n_winlen,n_tapers)
-    tapers = tapers.T
-    return tapers, weights
+    return backend.xp.asarray(tapers).T, weights
 
 
 @backend_like

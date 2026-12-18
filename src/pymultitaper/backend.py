@@ -1,10 +1,10 @@
-from typing import Literal
 import warnings
+from typing import Literal
 
 # CPU backend
 import numpy as np
-import scipy.signal as sci_signal
 import scipy.fft as sci_fft
+import scipy.signal as sci_signal
 
 # GPU backend
 try:
@@ -17,14 +17,6 @@ try:
         import cupyx.scipy.signal as cp_signal
 
     import cupyx.scipy.fft as cp_fft
-
-    def _cp_dpss_windows(*args, **kwargs):
-        # cupyx does not have dpss implementation
-        # currently, we compute the dpss windows on CPU and transfer to GPU, which is not very efficient, but should be fine for most use cases since the number of tapers is usually small
-        tapers, eigns = sci_signal.windows.dpss(*args, **kwargs)
-        return cp.asarray(tapers), cp.asarray(eigns)
-
-    cp_signal.windows.dpss = _cp_dpss_windows
 except ImportError:
     cp = None
     cp_signal = None
