@@ -18,7 +18,7 @@ jobs:
         runs-on: ubuntu-latest
         strategy:
             matrix:
-                python: ["3.8", "3.x"]
+                python: ["3.10", "3.x"]
         env:
             MPLBACKEND: Agg
             OPENBLAS_NUM_THREADS: 1
@@ -28,7 +28,7 @@ jobs:
               with:
                   python-version: ${{ matrix.python }}
             - name: Install minimum dependencies
-              if: matrix.python == '3.8'
+              if: matrix.python == '3.10'
               run: python -m pip install numpy==1.21.6 scipy==1.8.1 matplotlib==3.5.3
             - run: python -m pip install ".[test]"
             - run: python -m pytest -q -rs -k "not cupy"
