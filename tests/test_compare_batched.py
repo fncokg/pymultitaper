@@ -1,3 +1,5 @@
+from inspect import Parameter, signature
+
 import pytest
 from conftest import ts_wl_gen
 
@@ -7,6 +9,41 @@ from pymultitaper import (
     multitaper_spectrogram,
     spectrogram,
 )
+
+
+@pytest.mark.parametrize(
+    "single, batch",
+    [
+        (spectrogram, batched_spectrogram),
+        (multitaper_spectrogram, batched_multitaper_spectrogram),
+    ],
+)
+def test_batched_signature(single, batch):
+    params = signature(batch).parameters
+    positional = [
+        p.name for p in params.values() if p.kind == Parameter.POSITIONAL_OR_KEYWORD
+    ]
+    assert positional == [
+        "signal_list",
+        "fs",
+        "time_step",
+        "window_length",
+        "mode",
+        "chunk_size",
+        "boundary_pad",
+    ]
+    for name, param in signature(single).parameters.items():
+        if name != "data":
+            assert params[name].default == param.default
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_zero_power_in_db(xp):
+    _, _, specs = batched_spectrogram(
+        [xp.zeros(8), xp.arange(16)], fs=8, time_step=1, mode="batched"
+    )
+    assert specs[0].shape == (5, 1)
+    assert xp.isneginf(specs[0]).all()
 
 
 @pytest.mark.parametrize(
@@ -68,3 +105,56 @@ def test_compare_batched_spectrogram(
     for s1, s2 in zip(b_spec_list, spec_list):
         assert s1.shape == s2.shape
         assert xp.allclose(s1, s2)
+
+
+@pytest.mark.parametrize("mode", ["batched", "chunk_batched"])
+def test_mixed_dtypes_and_independent_times(xp, mode):
+    signals = [xp.zeros(8, dtype=xp.int16), xp.full(10, 0.5)]
+    for inputs, index in [(signals, 1), (signals[::-1], 0)]:
+        _, times, specs = batched_spectrogram(
+            inputs,
+            8,
+            1,
+            mode=mode,
+            chunk_size=2,
+            window_shape="boxcar",
+            detrend="off",
+            db_scale=False,
+        )
+        assert specs[index][0, 0].item() == pytest.approx(0.25)
+        times[0][0] = -1
+        assert times[1][0].item() == 0.5
+
+
+@pytest.mark.parametrize("mode", ["loop", "batched", "chunk_batched"])
+def test_short_signal_in_batch(xp, mode):
+    signals = [xp.ones(2), xp.ones(16)]
+    kwargs = {"fs": 8, "time_step": 0.25, "window_length": 1, "db_scale": False}
+    with pytest.raises(ValueError):
+        batched_spectrogram(signals, mode=mode, chunk_size=2, **kwargs)
+
+    _, times, specs = batched_spectrogram(
+        signals, mode=mode, chunk_size=2, boundary_pad=True, **kwargs
+    )
+    _, t, psd = spectrogram(signals[0], boundary_pad=True, **kwargs)
+    xp.testing.assert_allclose(times[0], t)
+    xp.testing.assert_allclose(specs[0], psd)
+
+
+@pytest.mark.parametrize("mode", ["auto", "chunk_batched"])
+def test_small_batch_default_chunk_size(xp, mode):
+    signals = [xp.arange(24), xp.arange(12)]
+    kwargs = {
+        "fs": 12,
+        "time_step": 1,
+        "freq_range": [1, 4],
+        "weight_type": "eig",
+        "db_scale": False,
+    }
+    freqs, times, specs = batched_multitaper_spectrogram(signals, mode=mode, **kwargs)
+    assert len(times) == len(specs) == len(signals)
+    for i, data in enumerate(signals):
+        f, t, psd = multitaper_spectrogram(data, **kwargs)
+        xp.testing.assert_allclose(freqs, f)
+        xp.testing.assert_allclose(times[i], t)
+        xp.testing.assert_allclose(specs[i], psd)

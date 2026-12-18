@@ -1,11 +1,12 @@
 from pathlib import Path
 
 import numpy as np
+from conftest import to_np
 
 from pymultitaper import multitaper_spectrogram
 
 
-def test_compare_matlab():
+def test_compare_matlab(xp):
     # MATLAB test parameters
     fs = 8000
     duration_sec = 2
@@ -27,7 +28,7 @@ def test_compare_matlab():
     nframes = n_samples // int(window_length * fs)
 
     data_dir = Path(__file__).parent / "data"
-    matlab_in = np.fromfile(data_dir / "matlab_in.bin", dtype=np.float64)
+    matlab_in = xp.asarray(np.fromfile(data_dir / "matlab_in.bin", dtype=np.float64))
     matlab_out = np.fromfile(data_dir / "matlab_out.bin", dtype=np.float64).reshape(
         -1, nframes, order="F"
     )
@@ -39,5 +40,7 @@ def test_compare_matlab():
 
     _, _, spec_uni = multitaper_spectrogram(matlab_in, weight_type="unity", **kwargs)
 
-    assert np.allclose(spec_eig, matlab_out_eig)
-    assert np.allclose(spec_uni, matlab_out_uni)
+    assert isinstance(spec_eig, xp.ndarray)
+    assert isinstance(spec_uni, xp.ndarray)
+    assert np.allclose(to_np(spec_eig), matlab_out_eig)
+    assert np.allclose(to_np(spec_uni), matlab_out_uni)

@@ -24,7 +24,9 @@ def test_check_nframe(sig, nts, nwl):
 
     ts = nts / fs
     wl = nwl / fs
-    desired_times = np.arange(0, data.shape[0], nts) / fs
+    # Keep every frame starting at or before the final sample.
+    starts = np.arange(-(nwl // 2), data.shape[0], nts)
+    desired_times = (starts + nwl // 2) / fs
     _, times, _ = spectrogram(
         data,
         fs=fs,
@@ -50,3 +52,38 @@ def test_check_nframe(sig, nts, nwl):
     assert np.allclose(times, desired_times)
     assert times_mt.shape == desired_times.shape
     assert np.allclose(times_mt, desired_times)
+
+
+def test_padded_edge_impulses(xp):
+    data = xp.zeros(13)
+    data[0], data[-1] = 1, 2
+    _, times, psd = spectrogram(
+        data,
+        fs=8,
+        time_step=1,
+        window_shape="boxcar",
+        detrend="off",
+        boundary_pad=True,
+        db_scale=False,
+    )
+    # Windows start at -4, 4 and 12. Only the last one sees the final impulse.
+    np.testing.assert_allclose(to_np(times), [0, 1, 2])
+    np.testing.assert_allclose(to_np(psd[0]), np.array([1, 0, 4]) / 64)
+
+
+def test_padded_first_frame_center(xp):
+    data = xp.zeros(8)
+    data[0] = 1
+    _, times, psd = spectrogram(
+        data,
+        fs=8,
+        time_step=0.25,
+        window_length=0.5,
+        window_shape="hann",
+        detrend="off",
+        boundary_pad=True,
+        db_scale=False,
+    )
+    # The first sample falls at the peak of the periodic Hann window.
+    np.testing.assert_allclose(to_np(times), [0, 0.25, 0.5, 0.75, 1])
+    np.testing.assert_allclose(to_np(psd[0]), [1 / 12, 0, 0, 0, 0], atol=1e-15)
