@@ -1,8 +1,9 @@
-from typing import Literal, Optional
-from functools import wraps
+from typing import Literal, Optional, Union
+
 import numpy as np
+
 from .backend import ArrayBackend
-from .spectral import spectrogram, multitaper_spectrogram, _sample_count
+from .spectral import _sample_count, multitaper_spectrogram, spectrogram
 
 
 def _batched_call(signal_list, lens, backend, func, kwargs):
@@ -20,33 +21,25 @@ def _batched_call(signal_list, lens, backend, func, kwargs):
 
 
 def _batched(func):
-    """
-    Wrap a spectrogram function so it accepts a list of signals.
+    """Build a list processor for a single-signal spectrogram function."""
 
-    The wrapped function is evaluated on a padded batch first, then the
-    per-signal valid frames are selected and returned as Python lists.
-    """
-
-    @wraps(func)
     def wrapper(
-        signal_list: list,
-        fs: float,
-        time_step: float,
-        window_length: Optional[float] = None,
-        mode: Literal["auto", "loop", "batched", "chunk_batched"] = "auto",
-        chunk_size: Optional[int] = None,
-        boundary_pad: bool = False,
+        signal_list,
+        fs,
+        time_step,
+        window_length,
+        mode,
+        chunk_size,
+        boundary_pad,
         **kwargs,
     ):
         backend = ArrayBackend.like(signal_list[0])
         n_signals = len(signal_list)
         kwargs.update(
-            dict(
-                fs=fs,
-                time_step=time_step,
-                window_length=window_length,
-                boundary_pad=boundary_pad,
-            )
+            fs=fs,
+            time_step=time_step,
+            window_length=window_length,
+            boundary_pad=boundary_pad,
         )
         if mode == "auto":
             mode = "chunk_batched" if backend.backend == "cupy" else "loop"
@@ -105,14 +98,34 @@ def _batched(func):
                 spec_list.append(spec)
                 time_list.append(times)
         else:
-            raise ValueError(f"Invalid mode: {mode}. Must be 'loop' or 'batched'.")
+            raise ValueError(
+                f"Invalid mode: {mode}. Expected 'auto', 'loop', 'batched' or 'chunk_batched'."
+            )
         return freqs, time_list, spec_list
 
     return wrapper
 
 
-@_batched
-def batched_spectrogram(*args, **kwargs):
+_run_single = _batched(spectrogram)
+_run_multitaper = _batched(multitaper_spectrogram)
+
+
+def batched_spectrogram(
+    signal_list: list,
+    fs: float,
+    time_step: float,
+    window_length: Optional[float] = None,
+    mode: Literal["auto", "loop", "batched", "chunk_batched"] = "auto",
+    chunk_size: Optional[int] = None,
+    boundary_pad: bool = False,
+    *,
+    window_shape: Union[str, tuple] = "hamming",
+    freq_range: Optional[list] = None,
+    detrend: Literal["constant", "linear", "off"] = "constant",
+    nfft: Optional[int] = None,
+    db_scale: bool = True,
+    p_ref: float = 2e-5,
+):
     """
     Compute spectrograms for a list of signals with selectable execution mode.
 
@@ -123,7 +136,7 @@ def batched_spectrogram(*args, **kwargs):
     - ``"loop"``: compute each signal independently.
     - ``"batched"``: pad all signals to a common length and run one batched call.
     - ``"chunk_batched"``: split signals into chunks of similar
-        lengths, and batch-process each chunk to minimize padding overhead. Chunk size can be controlled with the ``chunk_size`` argument, which defaults to ``n_signals // 10``.
+        lengths to reduce padding.
 
     Spectrogram computation is otherwise identical to
     [`spectrogram`][src.pymultitaper.spectral.spectrogram], and returned results
@@ -132,17 +145,18 @@ def batched_spectrogram(*args, **kwargs):
     The computation backend (CPU or GPU) is determined by the input array type.
 
     Args:
-        signal_list (list): A list of 1D NumPy or CuPy arrays of any length.
+        signal_list (list): A nonempty list of 1D arrays from the same backend.
+            Each signal needs at least one full window unless ``boundary_pad=True``.
         fs (float): Sampling frequency.
         time_step (float): Time step between frames in seconds.
         window_length (float, optional): Window length in seconds. If ``None``,
             defaults to ``time_step``.
         window_shape (Union[str, tuple], optional): Window function shape.
             Defaults to ``"hamming"``.
-        freq_range (list, optional): Frequency range ``[fmin, fmax]``. If
-            ``None``, defaults to ``[0, fs/2]``.
+        freq_range (list, optional): Inclusive ``[fmin, fmax]`` in Hz with approximate
+            endpoint comparisons. ``None`` keeps all nonnegative FFT bins.
         detrend (str, optional): Detrending method: ``"constant"``,
-            ``"linear"``, or ``"off"``. Defaults to ``"off"`` (no detrending).
+            ``"linear"``, or ``"off"``. Defaults to ``"constant"``.
         nfft (int, optional): Number of FFT points.
         db_scale (bool, optional): Whether to scale to dB. Defaults to
             ``True``.
@@ -155,28 +169,61 @@ def batched_spectrogram(*args, **kwargs):
             based on backend. ``"loop"`` runs per-signal computation.
             ``"batched"`` pads all signals to a common length. ``"chunk_batched"``
             splits into chunks for memory-efficient batch processing. Defaults to ``"auto"``.
-        chunk_size (int, optional): Number of signals per chunk when using
-            ``mode="chunk_batched"``. If ``None``, defaults to ``n_signals // 10``.
+        chunk_size (int, optional): Positive number of signals per chunk when using
+            ``mode="chunk_batched"``. If ``None``, defaults to ``max(1, n_signals // 10)``.
 
     Returns:
         freqs (NDArray): (n_freqs,) Frequency points.
-        time_list (list): List of time arrays, one per input signal.
+        time_list (list): Independent time arrays, one per input signal.
         spec_list (list): List of PSD arrays ``(n_freqs, n_frames_i)``, one
-            per input signal, with invalid/padded frames removed.
+            per input signal, with the same frames as a separate call.
 
     Examples:
+        >>> import numpy as np
         >>> from pymultitaper import batched_spectrogram
-        >>> n_samples = cp.random.randint(100, 200, size=100)
-        >>> signals = [cp.random.randn(n) for n in n_samples]
-        >>> freqs, times, specs = batched_spectrogram(signals, mode="chunk_batched",chunk_size=10, fs=1000, time_step=0.01)
-        >>> len(specs), len(times)
-        (2, 2)
+        >>> rng = np.random.default_rng(0)
+        >>> signals = [rng.standard_normal(n) for n in (100, 150)]
+        >>> freqs, times, specs = batched_spectrogram(
+        ...     signals, fs=1000, time_step=0.01, mode="chunk_batched", chunk_size=2
+        ... )
+        >>> [spec.shape for spec in specs]
+        [(9, 10), (9, 15)]
     """
-    return spectrogram(*args, **kwargs)
+    return _run_single(
+        signal_list,
+        fs,
+        time_step,
+        window_length,
+        mode,
+        chunk_size,
+        boundary_pad,
+        window_shape=window_shape,
+        freq_range=freq_range,
+        detrend=detrend,
+        nfft=nfft,
+        db_scale=db_scale,
+        p_ref=p_ref,
+    )
 
 
-@_batched
-def batched_multitaper_spectrogram(*args, **kwargs):
+def batched_multitaper_spectrogram(
+    signal_list: list,
+    fs: float,
+    time_step: float,
+    window_length: Optional[float] = None,
+    mode: Literal["auto", "loop", "batched", "chunk_batched"] = "auto",
+    chunk_size: Optional[int] = None,
+    boundary_pad: bool = False,
+    *,
+    NW: float = 4.0,
+    n_tapers: Optional[int] = None,
+    freq_range: Optional[list] = None,
+    weight_type: Literal["unity", "eig"] = "unity",
+    detrend: Literal["constant", "linear", "off"] = "constant",
+    nfft: Optional[int] = None,
+    db_scale: bool = True,
+    p_ref: float = 2e-5,
+):
     """
     Compute multitaper spectrograms for a list of signals with selectable
     execution mode.
@@ -188,7 +235,7 @@ def batched_multitaper_spectrogram(*args, **kwargs):
     - ``"loop"``: compute each signal independently.
     - ``"batched"``: pad all signals to a common length and run one batched call.
     - ``"chunk_batched"``: split signals into chunks of similar
-        lengths, and batch-process each chunk to minimize padding overhead. Chunk size can be controlled with the ``chunk_size`` argument, which defaults to ``n_signals // 10``.
+        lengths to reduce padding.
 
     Spectrogram computation is otherwise identical to
     [`multitaper_spectrogram`][src.pymultitaper.spectral.multitaper_spectrogram],
@@ -197,7 +244,8 @@ def batched_multitaper_spectrogram(*args, **kwargs):
     The computation backend (CPU or GPU) is determined by the input array type.
 
     Args:
-        signal_list (list): A list of 1D NumPy or CuPy arrays of any length.
+        signal_list (list): A nonempty list of 1D arrays from the same backend.
+            Each signal needs at least one full window unless ``boundary_pad=True``.
         fs (float): Sampling frequency.
         time_step (float): Time step between frames in seconds.
         window_length (float, optional): Window length in seconds. If ``None``,
@@ -206,12 +254,12 @@ def batched_multitaper_spectrogram(*args, **kwargs):
             to ``4.0``.
         n_tapers (int, optional): Number of tapers. If ``None``, defaults to
             ``floor(2*NW - 1)``.
-        freq_range (list, optional): Frequency range ``[fmin, fmax]``. If
-            ``None``, defaults to ``[0, fs/2]``.
+        freq_range (list, optional): Inclusive ``[fmin, fmax]`` in Hz with approximate
+            endpoint comparisons. ``None`` keeps all nonnegative FFT bins.
         weight_type (str, optional): Taper weighting: ``"unity"`` or ``"eig"``.
             Defaults to ``"unity"``.
         detrend (str, optional): Detrending method: ``"constant"``,
-            ``"linear"``, or ``"off"``. Defaults to ``"off"`` (no detrending).
+            ``"linear"``, or ``"off"``. Defaults to ``"constant"``.
         nfft (int, optional): Number of FFT points.
         db_scale (bool, optional): Whether to scale to dB. Defaults to
             ``True``.
@@ -224,21 +272,40 @@ def batched_multitaper_spectrogram(*args, **kwargs):
             based on backend. ``"loop"`` runs per-signal computation.
             ``"batched"`` pads all signals to a common length. ``"chunk_batched"``
             splits into chunks for memory-efficient batch processing. Defaults to ``"auto"``.
-        chunk_size (int, optional): Number of signals per chunk when using
-            ``mode="chunk_batched"``. If ``None``, defaults to ``n_signals // 10``.
+        chunk_size (int, optional): Positive number of signals per chunk when using
+            ``mode="chunk_batched"``. If ``None``, defaults to ``max(1, n_signals // 10)``.
 
     Returns:
         freqs (NDArray): (n_freqs,) Frequency points.
-        time_list (list): List of time arrays, one per input signal.
+        time_list (list): Independent time arrays, one per input signal.
         psd_list (list): List of multitaper PSD arrays ``(n_freqs, n_frames_i)``,
-            one per input signal, with invalid/padded frames removed.
+            one per input signal, with the same frames as a separate call.
 
     Examples:
+        >>> import numpy as np
         >>> from pymultitaper import batched_multitaper_spectrogram
-        >>> n_samples = cp.random.randint(100, 200, size=100)
-        >>> signals = [cp.random.randn(n) for n in n_samples]
-        >>> freqs, times, specs = batched_multitaper_spectrogram(signals, mode="chunk_batched",chunk_size=10, fs=1000, time_step=0.01, NW=4)
-        >>> len(specs), len(times)
-        (2, 2)
+        >>> rng = np.random.default_rng(0)
+        >>> signals = [rng.standard_normal(n) for n in (100, 150)]
+        >>> freqs, times, specs = batched_multitaper_spectrogram(
+        ...     signals, fs=1000, time_step=0.01, mode="chunk_batched", chunk_size=2
+        ... )
+        >>> [spec.shape for spec in specs]
+        [(9, 10), (9, 15)]
     """
-    return multitaper_spectrogram(*args, **kwargs)
+    return _run_multitaper(
+        signal_list,
+        fs,
+        time_step,
+        window_length,
+        mode,
+        chunk_size,
+        boundary_pad,
+        NW=NW,
+        n_tapers=n_tapers,
+        weight_type=weight_type,
+        freq_range=freq_range,
+        detrend=detrend,
+        nfft=nfft,
+        db_scale=db_scale,
+        p_ref=p_ref,
+    )
