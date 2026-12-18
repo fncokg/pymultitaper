@@ -54,9 +54,15 @@ def _batched(func):
             nts = _sample_count(time_step, fs)
             nwl = _sample_count(window_length, fs) if window_length is not None else nts
             lengths_offset = nwl - 1 if boundary_pad else 0
-            get_nframes = (
-                lambda length: (length + lengths_offset - nwl + 1 + nts - 1) // nts
-            )
+
+            def get_nframes(length):
+                nframes = (length + lengths_offset - nwl + 1 + nts - 1) // nts
+                if nframes <= 0:
+                    raise ValueError(
+                        f"Signal length {length} is too short for the given window_length {window_length} and time_step {time_step}."
+                    )
+                return nframes
+
             if mode == "batched":
                 lens = [signal.shape[0] for signal in signal_list]
                 freqs, times, spec = _batched_call(
