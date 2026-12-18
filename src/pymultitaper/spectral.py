@@ -110,9 +110,9 @@ def _spectrogram(
 
     real_time_step = float(n_tstep) / fs
     if freq_range is None:
-        fmin, fmax = freq_range
-    else:
         fmin, fmax = 0, fs / 2
+    else:
+        fmin, fmax = freq_range
 
     if boundary_pad:
         # We assume the center of a frame in case of even window length is at the right of the center of the window.
