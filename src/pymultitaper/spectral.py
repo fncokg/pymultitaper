@@ -1,4 +1,4 @@
-from typing import Literal, Tuple, Optional, Union
+from typing import Literal, Optional, Tuple, Union
 
 import numpy as np
 from numpy.typing import NDArray
@@ -51,7 +51,7 @@ def _spectrogram(
     time_step: float,
     win: NDArray,
     weights: NDArray,
-    freq_range: list,
+    freq_range: Optional[list],
     detrend: Literal["constant", "linear", "off"],
     nfft: Optional[int] = None,
     db_scale: bool = True,
@@ -66,18 +66,20 @@ def _spectrogram(
     Args:
         data (NDArray): (..., n_samples) Input data. Can be either a numpy array or a cupy array. The backend (CPU or GPU) will be automatically determined based on the type of the input data.
         fs (float): Sampling frequency
-        time_step (float): Time step between frames in seconds
+        time_step (float): Frame step in seconds, rounded down to whole samples.
+            The time axis uses the resulting step.
         win (NDArray): (n_winlen,n_wins) Window arrays from different window functions. Should be of the same backend as `data`.
         weights (NDArray): (n_wins,) Weights for each window array. Should be of the same backend as `data`.
         freq_range (list): [fmin,fmax] Frequency range to keep in the spectrogram, if `None`, [0,fs/2] is used
         detrend (str): {'constant','linear','off'} Detrend method
-        nfft (int): The number of FFT points, if `None`, will be set to the smallest power of 2 that is larger than the window length
+        nfft (int): The number of FFT points, if `None`, will be set to the smallest power of 2 at least as large as the window length
         db_scale (bool): Whether to scale the PSD in dB
         p_ref (float): When db_scale is True, the reference pressure level in Pa
-        boundary_pad (bool, optional): Whether to pad the data with zeros at the beginning and end. This is useful when the data is not evenly divisible by the window length and time step. By default `False`.
-
-            - If `True`, the data will be padded with zeros at the beginning and end, so that the first frame is centered on the first sample of data, and all samples are included in (at least) one frame.
-            - If `False`, the first frame is centered at `window_length/2` seconds after the first sample, and samples after `n_frames*time_step+window_length` seconds are ignored.
+        boundary_pad (bool, optional): With `False` (default), keep only complete
+            windows. With `True`, zero-pad both ends, center the first frame on
+            sample zero and keep frames starting at or before the last sample.
+            The last center can lie beyond the signal. With padding, every sample
+            falls in a window if the step does not exceed the window length.
 
     Returns:
         freqs (n_freqs,): Frequency points of the spectrogram
@@ -104,7 +106,7 @@ def _spectrogram(
         )
     if nfft is not None and nfft < n_winlen:
         raise ValueError(
-            f"nfft must be larger than or equal to the window length. Got nfft={nfft}, window_length={n_winlen/fs} seconds."
+            f"nfft must be larger than or equal to the window length. Got nfft={nfft}, window_length={n_winlen / fs} seconds."
         )
 
     real_time_step = float(n_tstep) / fs
@@ -112,7 +114,7 @@ def _spectrogram(
     if boundary_pad:
         # We assume the center of a frame in case of even window length is at the right of the center of the window.
         # For left padding: we fill $W/2$ zeros in case of even window length, and $(W-1)/2$ zeros in case of odd window length, thus `int(n_winlen/2)` zeros in both cases.
-        # For right padding: we fill $(W-1)$ in both cases. `sliding_window_view(...)[..., ::n_tstep, :]` will drop all extra data points at the end that are not included in any frame, and by padding $(W-1)$ zeros, we ensure that the last real data point is included in at least one frame.
+        # Right padding keeps every frame whose start is at or before the last sample.
         n_pad_left = int(n_winlen / 2)
         n_pad_right = n_winlen - 1
         # pad only the last dimension
@@ -211,20 +213,29 @@ def multitaper_spectrogram(
             - Can be either a numpy array or a cupy array. The backend (CPU or GPU) will be automatically determined based on the type of the input data.
 
         fs (float): Sampling frequency
-        time_step (float): Time step between frames in seconds
-        window_length (float, optional): Window length in seconds. If `None`, will be set to the same as `time_step`. Defaults to None.
-        NW (float, optional): NW value, see notes for details. Defaults to 4.0.
-        n_tapers (Optional[int], optional): The max number of tapers, if `None`, will be set to NW*2-1. Defaults to None.
-        freq_range (Optional[list], optional): The desired frequency range. If `None`, will be set to [0, fs/2]. Defaults to None.
+        time_step (float): Frame step in seconds, rounded down to whole samples.
+            The time axis uses the resulting step.
+        window_length (float, optional): Window length in seconds, rounded down
+            to whole samples. Defaults to `time_step`.
+        NW (float, optional): Time-bandwidth product. Must be positive and
+            less than half the window length in samples. Defaults to 4.0.
+        n_tapers (Optional[int], optional): Number of tapers. Defaults to `floor(2 * NW - 1)`.
+        freq_range (Optional[list], optional): Inclusive `[fmin, fmax]` in Hz.
+            Bounds use approximate comparisons, so a nearby bin just outside
+            the interval may be included. `None` keeps all nonnegative FFT bins.
         weight_type (Literal["unity","eig"], optional): The type of weights among tapers. Defaults to "unity".
         detrend (Literal["constant","linear","off"], optional): Whether and how to detrend the signal. Defaults to "constant".
-        nfft (Optional[int], optional): The number of FFT points. If `None`, will be set to the smallest power of 2 that is larger than the window length. Defaults to None.
-        db_scale (bool, optional): Whether convert the result to db scale, i.e. 10log10(psd/p_ref**2). Defaults to True.
-        p_ref (float, optional): If `db_scale` is `True`, the `p_ref` value used in the dB conversion. Defaults to 2e-5.
-        boundary_pad (bool, optional): Whether to pad the data with zeros at the beginning and end. This is useful when the data is not evenly divisible by the window length and time step. By default `False`.
-
-            - If `True`, the data will be padded with zeros at the beginning and end, so that the first frame is centered on the first sample of data, and all samples are included in (at least) one frame.
-            - If `False`, the first frame is centered at `window_length/2` seconds after the first sample, and samples after `n_frames*time_step+window_length` seconds are ignored.
+        nfft (Optional[int], optional): FFT length in samples, at least the window
+            length. Defaults to the smallest power of two meeting that condition.
+        db_scale (bool, optional): Return `10 * log10(psd / p_ref**2)` in dB
+            (default). Zero power gives `-inf`. Use `False` for linear PSD.
+        p_ref (float, optional): Positive reference pressure in Pa for dB
+            conversion. Defaults to `2e-5`.
+        boundary_pad (bool, optional): With `False` (default), keep only complete
+            windows. With `True`, zero-pad both ends, center the first frame on
+            sample zero and keep frames starting at or before the last sample.
+            The last center can lie beyond the signal. With padding, every sample
+            falls in a window if the step does not exceed the window length.
 
     Notes:
         The value of 2W is the regularization bandwidth. Typically, we choose W to be a small multiple of the fundamental frequency 1/(N*dt) (where N is the number of samples in the data), i.e. W=i/(N*dt). The value of the parameter `NW` here is in fact the value of i (when dt is seen as 1). There's a trade-off between frequency resolution and variance reduction: A larger `NW` will reduce the variance of the PSD estimate, but also reduce the frequency resolution.
@@ -235,7 +246,14 @@ def multitaper_spectrogram(
         psd (NDArray): (..., n_freqs, n_frames) PSD spectrogram. The shape of the output PSD is the same as the input data, except that the last dimension (time) is replaced by the frequency and time dimensions.
 
     Examples:
-        >>> freqs,times,psd = multitaper_spectrogram(data,fs,time_step=0.001,window_length=0.005,NW=4)
+        >>> import numpy as np
+        >>> from pymultitaper import multitaper_spectrogram
+        >>> data = np.random.default_rng(0).standard_normal(2000)
+        >>> freqs, times, psd = multitaper_spectrogram(
+        ...     data, fs=1000, time_step=0.001, window_length=0.02, NW=4
+        ... )
+        >>> psd.shape
+        (17, 1981)
     """
     # (nfft,n_frames)
     if n_tapers is None:
@@ -285,18 +303,26 @@ def spectrogram(
             - Can be either a numpy array or a cupy array. The backend (CPU or GPU) will be automatically determined based on the type of the input data.
 
         fs (float): Sampling frequency
-        time_step (float): Time step between frames in seconds
-        window_length (float, optional): Window length in seconds. If `None`, will be set to the same as `time_step`. Defaults to None.
+        time_step (float): Frame step in seconds, rounded down to whole samples.
+            The time axis uses the resulting step.
+        window_length (float, optional): Window length in seconds, rounded down
+            to whole samples. Defaults to `time_step`.
         window_shape (Union[str,tuple], optional): The shape of the window function. Defaults to "hamming".
-        freq_range (Optional[list], optional): The desired frequency range. If `None`, will be set to [0, fs/2]. Defaults to None.
+        freq_range (Optional[list], optional): Inclusive `[fmin, fmax]` in Hz.
+            Bounds use approximate comparisons, so a nearby bin just outside
+            the interval may be included. `None` keeps all nonnegative FFT bins.
         detrend (Literal["constant","linear","off"], optional): Whether and how to detrend the signal. Defaults to "constant".
-        nfft (Optional[int], optional): The number of FFT points. If `None`, will be set to the smallest power of 2 that is larger than the window length. Defaults to None.
-        db_scale (bool, optional): Whether convert the result to db scale, i.e. 10log10(psd/p_ref**2). Defaults to True.
-        p_ref (float, optional): If `db_scale` is `True`, the `p_ref` value used in the dB conversion. Defaults to 2e-5.
-        boundary_pad (bool, optional): Whether to pad the data with zeros at the beginning and end. This is useful when the data is not evenly divisible by the window length and time step. By default `False`.
-
-            - If `True`, the data will be padded with zeros at the beginning and end, so that the first frame is centered on the first sample of data, and all samples are included in (at least) one frame.
-            - If `False`, the first frame is centered at `window_length/2` seconds after the first sample, and samples after `n_frames*time_step+window_length` seconds are ignored.
+        nfft (Optional[int], optional): FFT length in samples, at least the window
+            length. Defaults to the smallest power of two meeting that condition.
+        db_scale (bool, optional): Return `10 * log10(psd / p_ref**2)` in dB
+            (default). Zero power gives `-inf`. Use `False` for linear PSD.
+        p_ref (float, optional): Positive reference pressure in Pa for dB
+            conversion. Defaults to `2e-5`.
+        boundary_pad (bool, optional): With `False` (default), keep only complete
+            windows. With `True`, zero-pad both ends, center the first frame on
+            sample zero and keep frames starting at or before the last sample.
+            The last center can lie beyond the signal. With padding, every sample
+            falls in a window if the step does not exceed the window length.
 
     Returns:
         freqs (NDArray): (n_freqs,) Frequency points of the spectrogram.
@@ -304,7 +330,14 @@ def spectrogram(
         psd (NDArray): (..., n_freqs, n_frames) PSD spectrogram. The shape of the output PSD is the same as the input data, except that the last dimension (time) is replaced by the frequency and time dimensions.
 
     Examples:
-        >>> freqs,times,psd = spectrogram(data,fs,time_step=0.001,window_length=0.005)
+        >>> import numpy as np
+        >>> from pymultitaper import spectrogram
+        >>> data = np.random.default_rng(0).standard_normal(2000)
+        >>> freqs, times, psd = spectrogram(
+        ...     data, fs=1000, time_step=0.01, freq_range=[0, 125]
+        ... )
+        >>> psd.shape
+        (3, 200)
     """
     window_length = time_step if window_length is None else window_length
     n_winlen = _sample_count(window_length, fs)
