@@ -109,10 +109,6 @@ def _spectrogram(
         )
 
     real_time_step = float(n_tstep) / fs
-    if freq_range is None:
-        fmin, fmax = 0, fs / 2
-    else:
-        fmin, fmax = freq_range
 
     if boundary_pad:
         # We assume the center of a frame in case of even window length is at the right of the center of the window.
@@ -149,25 +145,28 @@ def _spectrogram(
     fft_data = backend.fft.rfft(wined_frames, n=nfft, axis=-2)
 
     # Step 5: Calculate frequencies and time points
-    raw_freqs = backend.fft.rfftfreq(nfft, 1 / fs)
+    freqs = backend.fft.rfftfreq(nfft, 1 / fs)
+    # Only DC and the Nyquist bin of an even FFT lack a negative counterpart.
+    # Assign the factors before cropping so they follow the original bins.
+    factors = backend.xp.full_like(freqs, 2)
+    factors[0] = 1
+    if nfft % 2 == 0:
+        factors[-1] = 1
     if freq_range is not None:
+        fmin, fmax = freq_range
         # In case of numerical precision issues, such as: 500.00000006 > 500, we use approximate comparison instead of exact comparison
         # In fact we just want: (raw_freqs >= fmin) & (raw_freqs <= fmax)
         freqs_idx = backend.xp.where(
-            _approx_ge(raw_freqs, fmin, backend=backend)
-            & _approx_le(raw_freqs, fmax, backend=backend)
+            _approx_ge(freqs, fmin, backend=backend)
+            & _approx_le(freqs, fmax, backend=backend)
         )[0]
-    else:
-        # Keep all frequencies in case freq_range is None
-        freqs_idx = backend.xp.arange(len(freqs))
-    freqs = raw_freqs[freqs_idx]
+        freqs = freqs[freqs_idx]
+        factors = factors[freqs_idx]
+        fft_data = fft_data[..., freqs_idx, :]
     if boundary_pad:
         times = backend.xp.arange(0, n_frames) * real_time_step
     else:
         times = backend.xp.arange(0, n_frames) * real_time_step + n_winlen / 2 / fs
-
-    # Note: we filter out the frequencies with frequency range, therefore implicitly filter out the negative frequencies
-    fft_data = fft_data[..., freqs_idx, :]
 
     # Step 6: Calculate PSD and average over window types
     # (n_wins,) We need to scale the PSD by the sum of the square of the window and fs
@@ -175,12 +174,7 @@ def _spectrogram(
     scale = _scale * weights
     psd_data = fft_data.real**2 + fft_data.imag**2
     psd_data = backend.xp.dot(psd_data, scale)
-    psd_data *= 2
-    if backend.xp.isclose(fmin, 0):
-        psd_data[..., 0] /= 2
-    if backend.xp.isclose(fmax, fs / 2) and nfft % 2 == 0:
-        # if nfft is even, the Nyquist frequency is exactly at the middle of the spectrum and has no duplicate
-        psd_data[..., -1] /= 2
+    psd_data *= factors
     if db_scale:
         psd_data = 10 * backend.xp.log10(psd_data / p_ref**2)
     # (...,nfft,n_frames)
