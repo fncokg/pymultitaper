@@ -110,8 +110,9 @@ def _spectrogram(
 
     real_time_step = float(n_tstep) / fs
     if freq_range is None:
-        freq_range = [0, fs / 2]
-    fmin, fmax = freq_range
+        fmin, fmax = freq_range
+    else:
+        fmin, fmax = 0, fs / 2
 
     if boundary_pad:
         # We assume the center of a frame in case of even window length is at the right of the center of the window.
@@ -149,12 +150,16 @@ def _spectrogram(
 
     # Step 5: Calculate frequencies and time points
     raw_freqs = backend.fft.rfftfreq(nfft, 1 / fs)
-    # In case of numerical precision issues, such as: 500.00000006 > 500, we use approximate comparison instead of exact comparison
-    # In fact we just want: (raw_freqs >= fmin) & (raw_freqs <= fmax)
-    freqs_idx = backend.xp.where(
-        _approx_ge(raw_freqs, fmin, backend=backend)
-        & _approx_le(raw_freqs, fmax, backend=backend)
-    )[0]
+    if freq_range is not None:
+        # In case of numerical precision issues, such as: 500.00000006 > 500, we use approximate comparison instead of exact comparison
+        # In fact we just want: (raw_freqs >= fmin) & (raw_freqs <= fmax)
+        freqs_idx = backend.xp.where(
+            _approx_ge(raw_freqs, fmin, backend=backend)
+            & _approx_le(raw_freqs, fmax, backend=backend)
+        )[0]
+    else:
+        # Keep all frequencies in case freq_range is None
+        freqs_idx = backend.xp.arange(len(freqs))
     freqs = raw_freqs[freqs_idx]
     if boundary_pad:
         times = backend.xp.arange(0, n_frames) * real_time_step
