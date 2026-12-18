@@ -53,7 +53,7 @@ def _batched(func):
         if mode in ["batched", "chunk_batched"]:
             nts = _sample_count(time_step, fs)
             nwl = _sample_count(window_length, fs) if window_length is not None else nts
-            lengths_offset = nwl - 1 if boundary_pad else 0
+            lengths_offset = int(nwl / 2) + nwl - 1 if boundary_pad else 0
 
             def get_nframes(length):
                 nframes = (length + lengths_offset - nwl + 1 + nts - 1) // nts
