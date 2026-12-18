@@ -7,9 +7,8 @@ from .spectral import spectrogram, multitaper_spectrogram, _sample_count
 
 def _batched_call(signal_list, lens, backend, func, kwargs):
     max_len = max(lens)
-    batched_array = backend.xp.zeros(
-        (len(signal_list), max_len), dtype=signal_list[0].dtype
-    )
+    dtype = backend.xp.result_type(*[signal.dtype for signal in signal_list])
+    batched_array = backend.xp.zeros((len(signal_list), max_len), dtype=dtype)
     for i, (signal, length) in enumerate(zip(signal_list, lens)):
         batched_array[i, :length] = signal
 
