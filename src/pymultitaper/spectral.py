@@ -175,7 +175,10 @@ def _spectrogram(
     psd_data = backend.xp.dot(psd_data, scale)
     psd_data *= factors
     if db_scale:
-        psd_data = 10 * backend.xp.log10(psd_data / p_ref**2)
+        psd_data = psd_data / p_ref**2
+        # Zero power, including in fully padded frames, corresponds to -inf dB.
+        with np.errstate(divide="ignore"):
+            psd_data = 10 * backend.xp.log10(psd_data)
     # (...,nfft,n_frames)
     psd_data = backend.xp.swapaxes(psd_data, -1, -2)
     return freqs, times, psd_data
